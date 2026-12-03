@@ -1,0 +1,15 @@
+# Public, secret-free benchmark: renders a synthetic 1080p clip with ffmpeg and reports timing.
+name: benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Length of synthetic clip in seconds"
+        default: "10"
+jobs:
+  bench:
+    runs-on: ubuntu-latest   # public repo: 4 vCPU, 16 GB, free
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/benchmark.sh "${{ inputs.seconds }}"

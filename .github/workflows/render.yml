@@ -1,0 +1,60 @@
+# Renders jobs whose sources live in a PRIVATE inbox repo. Nothing from the jobs is stored in this public repo.
+# Needs repo secrets: INBOX_TOKEN (fine-grained PAT, read on inbox repo, write on its releases),
+#                     TELEGRAM_BOT_TOKEN (optional, for delivery to a channel's Telegram group)
+# Inputs are only job ids (non-sensitive). Logs are public, so scripts must not print filenames or content.
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'JSON list of job ids, e.g. ["a1b2","c3d4"]'
+        required: true
+      inbox_repo:
+        description: "Private repo holding bundles (owner/name)"
+        required: true
+        default: "RoidNet-Agent-Rule/render-inbox"
+jobs:
+  plan:
+    runs-on: ubuntu-slim
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: echo 'matrix={"job":${{ toJSON(inputs.jobs) }}}' | sed 's/"\[/[/;s/\]"/]/;s/\\"/"/g' >> "$GITHUB_OUTPUT"
+  render:
+    needs: plan
+    runs-on: ubuntu-latest        # 4 vCPU / 16 GB on public repos
+    timeout-minutes: 300          # hard cap 360
+    strategy:
+      fail-fast: false
+      max-parallel: 20            # free-plan concurrency limit
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch bundle (private)
+        env:
+          GH_TOKEN: ${{ secrets.INBOX_TOKEN }}
+          JOB: ${{ matrix.job }}
+          INBOX: ${{ inputs.inbox_repo }}
+        run: |
+          echo "::add-mask::$JOB"
+          mkdir -p work && cd work
+          gh release download "job-$JOB" --repo "$INBOX" --pattern 'bundle.tar.zst' >/dev/null
+          sudo apt-get install -y -qq zstd >/dev/null
+          tar --zstd -xf bundle.tar.zst && rm bundle.tar.zst
+      - name: Render
+        working-directory: work
+        run: bash render.sh >/dev/null 2>render.err || { tail -n 5 render.err | cut -c1-200; exit 1; }
+      - name: Return outputs (private)
+        env:
+          GH_TOKEN: ${{ secrets.INBOX_TOKEN }}
+          JOB: ${{ matrix.job }}
+          INBOX: ${{ inputs.inbox_repo }}
+          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          cd work/out
+          gh release create "done-$JOB" --repo "$INBOX" --title "done" --notes "" ./* >/dev/null
+          # Optional: if work/telegram.txt has "<chat_id>", also send files there
+          if [ -n "$TG" ] && [ -f ../telegram.txt ]; then
+            for f in *.mp4; do curl -s -o /dev/null -F chat_id="$(cat ../telegram.txt)" -F document=@"$f" "https://api.telegram.org/bot$TG/sendDocument"; done
+          fi
