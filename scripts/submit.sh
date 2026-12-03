@@ -9,6 +9,6 @@ W=$(mktemp -d); cp -a "$DIR"/. "$W"/; cd "$W"; rm -rf .git out
 git init -q -b "job-$ID"; git add -A
 git -c user.name="Mohamad Wafaee" -c user.email=mohamad.wafaee@gmail.com commit -q -s -m "job $ID"
 git -c credential.helper='!f(){ echo username=x-access-token; echo password=$GH_TOKEN; };f' push -q "https://github.com/$REPO.git" "HEAD:refs/heads/job-$ID"
-gh workflow run render.yml --repo "$REPO" -f jobs="[\"$ID\"]"
+gh workflow run render.yml --repo "$REPO" -f jobs="[\"$ID\"]" >&2
 sleep 8
 gh run list --repo "$REPO" --workflow render.yml --limit 1 --json databaseId -q '.[0].databaseId'
