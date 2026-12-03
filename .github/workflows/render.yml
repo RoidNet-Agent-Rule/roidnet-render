@@ -15,7 +15,7 @@ on:
         default: "RoidNet-Agent-Rule/render-inbox"
 jobs:
   plan:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
@@ -42,6 +42,8 @@ jobs:
           gh release download "job-$JOB" --repo "$INBOX" --pattern 'bundle.tar.zst' >/dev/null
           sudo apt-get install -y -qq zstd >/dev/null
           tar --zstd -xf bundle.tar.zst && rm bundle.tar.zst
+      - name: Install ffmpeg and zstd
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg zstd
       - name: Render
         working-directory: work
         run: bash render.sh >/dev/null 2>render.err || { tail -n 5 render.err | cut -c1-200; exit 1; }
