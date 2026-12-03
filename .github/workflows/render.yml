@@ -1,7 +1,6 @@
-# Renders jobs whose sources live in a PRIVATE inbox repo. Nothing from the jobs is stored in this public repo.
-# Needs repo secrets: INBOX_TOKEN (fine-grained PAT, read on inbox repo, write on its releases),
-#                     TELEGRAM_BOT_TOKEN (optional, for delivery to a channel's Telegram group)
-# Inputs are only job ids (non-sensitive). Logs are public, so scripts must not print filenames or content.
+# Renders jobs whose sources are pushed to branches job-<ID> of THIS repo (public: no keys, no client data).
+# Uses only the built-in GITHUB_TOKEN (read access to this repo). Outputs are workflow artifacts (1 day retention),
+# pulled and deleted by the producer afterwards. Logs are public: render scripts must not print content.
 name: render
 on:
   workflow_dispatch:
@@ -9,10 +8,8 @@ on:
       jobs:
         description: 'JSON list of job ids, e.g. ["a1b2","c3d4"]'
         required: true
-      inbox_repo:
-        description: "Private repo holding bundles (owner/name)"
-        required: true
-        default: "RoidNet-Agent-Rule/render-inbox"
+permissions:
+  contents: read
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -20,7 +17,10 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - id: m
-        run: echo 'matrix={"job":${{ toJSON(inputs.jobs) }}}' | sed 's/"\[/[/;s/\]"/]/;s/\\"/"/g' >> "$GITHUB_OUTPUT"
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          python3 -c 'import json,os,re; j=json.loads(os.environ["JOBS"]); assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,40}",x) for x in j); print("matrix="+json.dumps({"job":j}))' >> "$GITHUB_OUTPUT"
   render:
     needs: plan
     runs-on: ubuntu-latest        # 4 vCPU / 16 GB on public repos
@@ -30,33 +30,22 @@ jobs:
       max-parallel: 20            # free-plan concurrency limit
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Fetch bundle (private)
-        env:
-          GH_TOKEN: ${{ secrets.INBOX_TOKEN }}
-          JOB: ${{ matrix.job }}
-          INBOX: ${{ inputs.inbox_repo }}
-        run: |
-          echo "::add-mask::$JOB"
-          mkdir -p work && cd work
-          gh release download "job-$JOB" --repo "$INBOX" --pattern 'bundle.tar.zst' >/dev/null
-          sudo apt-get install -y -qq zstd >/dev/null
-          tar --zstd -xf bundle.tar.zst && rm bundle.tar.zst
+      - name: Checkout job sources
+        uses: actions/checkout@v4
+        with:
+          ref: job-${{ matrix.job }}
+          path: work
       - name: Install ffmpeg and zstd
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg zstd
       - name: Render
         working-directory: work
-        run: bash render.sh >/dev/null 2>render.err || { tail -n 5 render.err | cut -c1-200; exit 1; }
-      - name: Return outputs (private)
-        env:
-          GH_TOKEN: ${{ secrets.INBOX_TOKEN }}
-          JOB: ${{ matrix.job }}
-          INBOX: ${{ inputs.inbox_repo }}
-          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
-          cd work/out
-          gh release create "done-$JOB" --repo "$INBOX" --title "done" --notes "" ./* >/dev/null
-          # Optional: if work/telegram.txt has "<chat_id>", also send files there
-          if [ -n "$TG" ] && [ -f ../telegram.txt ]; then
-            for f in *.mp4; do curl -s -o /dev/null -F chat_id="$(cat ../telegram.txt)" -F document=@"$f" "https://api.telegram.org/bot$TG/sendDocument"; done
-          fi
+          mkdir -p out
+          bash render.sh >/dev/null 2>../render.err || { tail -n 5 ../render.err | cut -c1-200; exit 1; }
+      - name: Upload outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.job }}
+          path: work/out
+          retention-days: 1
+          if-no-files-found: error
