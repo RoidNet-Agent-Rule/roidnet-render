@@ -37,6 +37,15 @@ jobs:
           path: work
       - name: Install ffmpeg and zstd
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg zstd
+      - name: Cache npm and Remotion browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.remotion
+          key: deps-${{ runner.os }}-${{ hashFiles('work/package.json') }}
+          restore-keys: |
+            deps-${{ runner.os }}-
       - name: Render
         working-directory: work
         run: |
